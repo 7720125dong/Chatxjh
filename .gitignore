@@ -1,0 +1,10 @@
+# 密钥与本机配置，永远不要提交
+cf-config.json
+.env
+.env.*
+*-密钥-*
+*密钥*.txt
+.preview/
+node_modules/
+.DS_Store
+Thumbs.db

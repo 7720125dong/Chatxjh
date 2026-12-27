@@ -1,0 +1,5 @@
+{
+  "accountId": "你的 Cloudflare Account ID",
+  "token": "你的 Cloudflare API 令牌",
+  "model": "@cf/qwen/qwen3.8-27b"
+}
