@@ -461,7 +461,7 @@
   #modelNote{font-size:12.5px;color:var(--sub);line-height:1.6;margin-top:8px;}
 
   /* ===== 弹层通用（底部抽屉 + 居中卡片） ===== */
-  #overlay,#pickBox,#cfgBox,#helpBox,#resetBox,#menuBox,#modelBox{
+  #overlay,#pickBox,#cfgBox,#helpBox,#resetBox,#menuBox,#modelBox,#cloudAsk{
     display:none;
     position:fixed;
     inset:0;
@@ -472,7 +472,10 @@
     padding:18px;
     backdrop-filter:blur(2px);
   }
-  #overlay.show,#pickBox.show,#cfgBox.show,#helpBox.show,#resetBox.show,#menuBox.show,#modelBox.show{display:flex;}
+  #overlay.show,#pickBox.show,#cfgBox.show,#helpBox.show,#resetBox.show,#menuBox.show,#modelBox.show,#cloudAsk.show{display:flex;}
+  #cloudAsk{z-index:30;}
+  #cloudAsk .sheet{max-width:420px;}
+  #cloudAskOk{background:var(--btn);border-color:var(--btn);color:var(--btn-fg);font-weight:600;}
   .sheet{
     animation:sheetIn .2s cubic-bezier(.2,.8,.2,1);
     max-height:min(92dvh,760px);
@@ -793,6 +796,13 @@
       </label>
     </div>
 
+    <div class="cfg-row">
+      <label class="cfg-lab" style="display:flex;align-items:center;gap:8px;cursor:pointer;margin-bottom:0;">
+        <input type="checkbox" id="cfgCloud" style="width:16px;height:16px;margin:0;">
+        <span>聊天数据上传云端保存（关掉就只存本机）</span>
+      </label>
+    </div>
+
     <div class="sheet-actions">
       <button class="icon-btn" id="cfgWarm"><svg class="ico"><use href="#i-flame"/></svg>预热中转</button>
       <button class="icon-btn" id="cfgDiag">网络自检</button>
@@ -807,6 +817,18 @@
 </div>
 
 <div id="toast"></div>
+
+<!-- 首次进入：聊天数据是否上传云端（必须选一个才继续） -->
+<div id="cloudAsk">
+  <div class="sheet">
+    <div class="sheet-title">是否将您的聊天数据上传云端保存？</div>
+    <div class="sheet-tip"><b>确定</b>：模型给我的回答会一起推到云端知识库，所有人下次问同样的话都能命中。<br><b>不要</b>：回答只保存在这台设备上，不往云端发任何内容。<br>随时可以在「接口设置 → 聊天数据上传云端」里改。</div>
+    <div class="sheet-actions">
+      <button class="icon-btn" id="cloudAskNo">不要</button>
+      <button class="icon-btn" id="cloudAskOk">确定</button>
+    </div>
+  </div>
+</div>
 
 <div id="resetBox">
   <div class="sheet">
@@ -1708,6 +1730,8 @@ function openCfg(){
   cfgModelIn.value = cfg.model || "";
   document.getElementById("cfgKBKey").value = cfg.kbKey || "";
   document.getElementById("cfgAutoLearn").checked = cfg.autoLearn !== false;
+  const cloudBox = document.getElementById("cfgCloud");
+  if(cloudBox) cloudBox.checked = cloudOn();
   cfgModelList.style.display = "none";
   cfgModelList.innerHTML = "";
   syncProviderUI(true);
@@ -2569,6 +2593,11 @@ document.getElementById("aiChip").addEventListener("click", () => aiBtn.click())
    ========================================================= */
 let kbPushBusy = false, kbPushWarned = false;
 
+/* 云端保存开关：首次进入必须选一个，只有 "yes" 才把回答推到云端 */
+const CLOUD_KEY = "bot_cloud_opt";
+const cloudOpt = () => localStorage.getItem(CLOUD_KEY) || "";
+const cloudOn  = () => cloudOpt() === "yes";
+
 async function learnFromAI(q, a){
   if(cfg.autoLearn === false) return;
   const list = taughtList();
@@ -2582,14 +2611,19 @@ async function learnFromAI(q, a){
   list.push({ id: "a" + Date.now(), keywords: [q], replies: [a], libId, libName, src: "ai" });
   saveTaught(list);
 
-  pushMsg("🗂 已收录：「" + libName + "」 · 下次同样的话直接答，不再调模型", "sys");
-
-  cloudLearn({ q, a, libId });
+  if(cloudOn()){
+    pushMsg("🗂 已收录：「" + libName + "」 · 下次同样的话直接答，不再调模型", "sys");
+    cloudLearn({ q, a, libId });
+  }else{
+    /* 用户选了「不要」：只落本机，绝不往云端发 */
+    pushMsg("🗂 已收录：「" + libName + "」 · 仅存本机，不上传云端", "sys");
+  }
 }
 
 /* 推到云端：中转模式走服务端（密钥不出服务器），否则用本地填的写入密钥 */
 let learnWarned = false;
 async function cloudLearn(item){
+  if(!cloudOn()) return;   /* 用户选了「不要」：整条云端链路直接关掉 */
   if(activeProvider() === "proxy"){
     const base = cfgBaseOf();
     if(!base) return;
@@ -2616,6 +2650,7 @@ async function cloudLearn(item){
 }
 
 async function kbPush(item){
+  if(!cloudOn()) return;   /* 同上：没授权就绝不写云端 */
   if(kbPushBusy){ return; }
   kbPushBusy = true;
   try{
@@ -3129,6 +3164,23 @@ teachBtn.addEventListener("click", () => {
       document.getElementById("send").click();
     };
   });
+
+  /* ===== 首次进入：聊天数据是否上传云端（必选，选完才放行） ===== */
+const cloudAskBox = document.getElementById("cloudAsk");
+function applyCloudChoice(v){
+  try{ localStorage.setItem(CLOUD_KEY, v); }catch(e){}
+  cloudAskBox.classList.remove("show");
+  const cb = document.getElementById("cfgCloud");
+  if(cb) cb.checked = (v === "yes");
+  toast(v === "yes" ? "已开启云端保存，回答会推到云端" : "已关闭，聊天数据只存本机");
+}
+document.getElementById("cloudAskOk").addEventListener("click", () => applyCloudChoice("yes"));
+document.getElementById("cloudAskNo").addEventListener("click", () => applyCloudChoice("no"));
+document.getElementById("cfgCloud").addEventListener("change", e => {
+  try{ localStorage.setItem(CLOUD_KEY, e.target.checked ? "yes" : "no"); }catch(err){}
+});
+/* 老用户没选过的，这次进来也会问一次 */
+if(!cloudOpt()) cloudAskBox.classList.add("show");
 
   /* 有对话后收起快捷问句 */
   const chatEl = document.getElementById("chat");
