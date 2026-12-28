@@ -552,11 +552,12 @@
   .sess-item .sess-x:hover{background:var(--line);color:var(--fg);}
   .sess-empty{font-size:12px;color:var(--sub);padding:6px 10px;}
   #toast{
-    position:fixed; left:50%; bottom:96px; transform:translate(-50%,12px);
-    max-width:86vw; padding:9px 16px; border-radius:12px;
-    background:#1b1b1f; color:#fff; font-size:13px; line-height:1.5;
-    box-shadow:0 8px 26px rgba(0,0,0,.22); opacity:0; pointer-events:none;
+    position:fixed; left:50%; bottom:calc(146px + env(safe-area-inset-bottom)); transform:translate(-50%,6px);
+    max-width:80vw; padding:6px 13px; border-radius:10px;
+    background:#1b1b1f; color:#fff; font-size:12px; line-height:1.5;
+    box-shadow:0 6px 20px rgba(0,0,0,.22); opacity:0; pointer-events:none;
     transition:opacity .22s, transform .22s; z-index:120; text-align:center;
+    white-space:nowrap;
   }
   #toast.show{ opacity:1; transform:translate(-50%,0); }
   .menu-lab{font-size:11px;color:var(--sub);padding:4px 10px 2px;}
@@ -1361,6 +1362,17 @@ function titleOf(msgs){
 let sessions = loadSessions();
 let activeSid = "";
 
+/* 老版本把「AI 模式已开启/已关闭」当系统消息写进了聊天记录；现在改成小提示了，
+   这里原地清掉这些旧记录（保留数组引用，会话里也一起干净） */
+function stripAiNoise(list){
+  if(!Array.isArray(list)) return list;
+  for(let i = list.length - 1; i >= 0; i--){
+    const m = list[i];
+    if(m && m.type === "sys" && /AI 模式已(开启|关闭)/.test(m.text || "")) list.splice(i, 1);
+  }
+  return list;
+}
+
 /* 把旧版的单条记录升级成一条会话 */
 (function initSessions(){
   const legacy = loadLog();
@@ -1371,8 +1383,9 @@ let activeSid = "";
   activeSid = sessions.some(s => s.id === saved) ? saved : sessions[0].id;
   const cur = sessions.find(s => s.id === activeSid);
   history = (cur && Array.isArray(cur.msgs)) ? cur.msgs : [];
+  stripAiNoise(history);
   try { localStorage.setItem(SESS_ACT, activeSid); } catch(e){}
-  saveSessions();
+  saveLog();   /* 顺手把清理后的记录写回本机，别让旧提示下次又出来 */
 })();
 
 function activeSession(){ return sessions.find(s => s.id === activeSid); }
@@ -2573,14 +2586,15 @@ document.getElementById("cfgDiag").addEventListener("click", async () => {
 });
 
 aiBtn.addEventListener("click", async () => {
-  if(!cfgReady()){    pushMsg("🤖 先打开左上角 ☰ → 接口设置，填一下密钥，填一次就永久记住", "sys");
+  if(!cfgReady()){    toast("先配置接口：☰ → 接口设置");
     openCfg();
     return;
   }
   aiOn = !aiOn;
   localStorage.setItem("bot_ai_on", aiOn ? "1" : "0");
   refreshAiBtn();
-  pushMsg(aiOn ? "🤖 AI 模式已开启：库里没命中的话交给模型答" : "AI 模式已关闭", "sys");
+  /* 不往聊天区塞系统消息了，改成底部一个小提示，2.6 秒自动消失 */
+  toast(aiOn ? "AI 已开启" : "AI 已关闭");
 });
 
 /* 输入框上方那颗 AI 开关：和菜单里的「AI 模式」共用同一套判断与提示 */
@@ -2743,6 +2757,8 @@ function renderSessions(){
 
 function renderChatFromHistory(){
   chatBox.innerHTML = "";
+  /* 旧版本把「AI 模式已开启/已关闭」当系统消息写进了记录，这里顺手清掉，别占位置 */
+  stripAiNoise(history);
   if(!history.length){ pushMsg(GREETING, "bot"); document.body.classList.remove("chatting"); return; }
   history.forEach(m => {
     const div = document.createElement("div");
